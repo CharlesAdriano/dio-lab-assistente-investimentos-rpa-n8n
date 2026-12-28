@@ -1,0 +1,1681 @@
+{
+  "name": "Tarefa DIO",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clientes",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -736,
+        -112
+      ],
+      "id": "8e132ba2-f176-47a3-85dc-c3e688631a40",
+      "name": "Webhook",
+      "webhookId": "16fff33e-c040-4fd2-970f-45cca05f711f"
+    },
+    {
+      "parameters": {
+        "url": "https://digitalinnovationone.github.io/dio-lab-assistente-investimentos-rpa-n8n/data.csv",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -592,
+        96
+      ],
+      "id": "22d99911-8850-4ce0-bcbc-90cee4bae3b5",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Pega o texto bruto do campo \"data\" vindo do HTTP Request \nconst csvBruto = $input.first().json.data;\n\n// 2. Quebra o texto por linhas e remove qualquer linha vazia (início, meio ou fim)\nconst linhas = csvBruto\n    .trim()\n    .split(/\\r?\\n/)\n    .filter(linha => linha.trim() !== '');\n\n// 3. Remove a primeira linha (cabeçalho: perfil,produto,minimo,rentabilidade)\nconst cabecalho = linhas.shift().split(',');\n\n// 4. Transforma cada linha restante em um item estruturado para o N8N\nconst investimentos = linhas.map(linha => {\n    const valores = linha.split(',');\n    \n    return { \n        json: {\n            perfil: valores[0].trim(),\n            produto: valores[1].trim(),\n            minimo: Number(valores[2].trim()), \n            rentabilidade: valores[3].trim() \n        } \n    };\n});\n\nreturn investimentos;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        96
+      ],
+      "id": "f46055c4-65ee-483d-9a96-7318fc5c6a72",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "advanced": true,
+        "mergeByFields": {
+          "values": [
+            {
+              "field1": "perfil",
+              "field2": "perfil"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -224,
+        -128
+      ],
+      "id": "0a74b8af-e09d-470c-b3f3-bd4169a45f6a",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5f10cc7e-5d32-40ba-b49d-d6753621aa47",
+              "name": "saldo_numerico",
+              "value": "={{ Number($json.saldo.replace('R$', '').replaceAll('.', '').replace(',', '.').trim()) }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {
+          "dotNotation": false
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -272,
+        -384
+      ],
+      "id": "7df8200e-d9ab-44c5-a661-be57f628ed66",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "=body.clientes",
+        "options": {
+          "includeBinary": false
+        }
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        -592,
+        -336
+      ],
+      "id": "53b6194c-c02c-4af5-b315-6bd0025486d4",
+      "name": "Split Out"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "2a4badbb-0a42-486a-878c-da904ab013eb",
+              "leftValue": "={{ $json.saldo_numerico }}",
+              "rightValue": "={{ $json.minimo }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        -32,
+        -128
+      ],
+      "id": "e2940757-556a-4993-b712-a9a76fcd4b08",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "jsCode": "const agrupado = {};\n\nfor (const item of $input.all()) {\n  const dados = item.json;\n  const email = dados.email;\n\n  // Se o cliente ainda não está no objeto, cria a estrutura base dele\n  if (!agrupado[email]) {\n    agrupado[email] = {\n      nome: dados.nome,\n      email: dados.email,\n      perfil: dados.perfil,\n      saldo: dados.saldo_numerico,\n      produtos: []\n    };\n  }\n\n  // Adiciona o produto na lista desse cliente\n  agrupado[email].produtos.push({\n    produto: dados.produto,\n    minimo: dados.minimo,\n    rentabilidade: dados.rentabilidade\n  });\n}\n\n// Transforma em lista de itens no formato do n8n já com o texto pronto\nreturn Object.values(agrupado).map(cliente => {\n  const listaTexto = cliente.produtos\n    .map(p => `- ${p.produto} (Mínimo: R$ ${p.minimo} | Rentabilidade: ${p.rentabilidade})`)\n    .join('\\n');\n\n  const mensagem = `Olá, ${cliente.nome}!\n\nCom base no seu perfil ${cliente.perfil} e no seu saldo disponível de R$ ${cliente.saldo.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}, separamos as melhores opções de investimento para você:\n\n${listaTexto}\n\nSe quiser saber mais detalhes ou aplicar em alguma dessas opções, é só responder esta mensagem.`;\n\n  return {\n    json: {\n      nome: cliente.nome,\n      email: cliente.email,\n      perfil: cliente.perfil,\n      saldo: cliente.saldo,\n      quantidade_opcoes: cliente.produtos.length,\n      produtos: cliente.produtos,\n      mensagem\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        -128
+      ],
+      "id": "461121d1-d026-48f9-8ee2-c4e2a50e3ea0",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "11hYhrE5aVGgPrrlMmuKwahyxY4tOxlynQ5gE7PagZhA",
+          "mode": "list",
+          "cachedResultName": "N8N_desafio",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/11hYhrE5aVGgPrrlMmuKwahyxY4tOxlynQ5gE7PagZhA/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Página1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/11hYhrE5aVGgPrrlMmuKwahyxY4tOxlynQ5gE7PagZhA/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "nome"
+          ],
+          "schema": [
+            {
+              "id": "nome",
+              "displayName": "nome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "perfil",
+              "displayName": "perfil",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "saldo",
+              "displayName": "saldo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "quantidade_opcoes",
+              "displayName": "quantidade_opcoes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "mensagem",
+              "displayName": "mensagem",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "produtos",
+              "displayName": "produtos",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        352,
+        -128
+      ],
+      "id": "d77fc630-f759-410d-89d1-4d808f22880d",
+      "name": "Append or update row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "kXcG12PkjJJAB8T2",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {
+    "Webhook": [
+      {
+        "json": {
+          "headers": {
+            "host": "proxynewtel.chronosipbx.com.br:5577",
+            "user-agent": "python-requests/2.34.2",
+            "content-length": "1047",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate, br",
+            "content-type": "application/json",
+            "via": "1.1 Caddy",
+            "x-forwarded-for": "34.59.36.29",
+            "x-forwarded-host": "proxynewtel.chronosipbx.com.br:5577",
+            "x-forwarded-proto": "https"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "clientes": [
+              {
+                "nome": "Ana Silva",
+                "email": "ana@email.com",
+                "saldo": "R$ 12.500,00",
+                "perfil": "Conservador"
+              },
+              {
+                "nome": "Bruno Lima",
+                "email": "bruno@email.com",
+                "saldo": "R$ 3.200,00",
+                "perfil": "Moderado"
+              },
+              {
+                "nome": "Carla Souza",
+                "email": "carla@email.com",
+                "saldo": "R$ 28.900,00",
+                "perfil": "Arrojado"
+              },
+              {
+                "nome": "Daniel Oliveira",
+                "email": "daniel@email.com",
+                "saldo": "R$ 850,00",
+                "perfil": "Conservador"
+              },
+              {
+                "nome": "Elena Rodrigues",
+                "email": "elena@email.com",
+                "saldo": "R$ 45.000,00",
+                "perfil": "Arrojado"
+              },
+              {
+                "nome": "Felipe Santos",
+                "email": "felipe@email.com",
+                "saldo": "R$ 7.800,00",
+                "perfil": "Moderado"
+              },
+              {
+                "nome": "Gabriela Costa",
+                "email": "gabriela@email.com",
+                "saldo": "R$ 1.500,00",
+                "perfil": "Conservador"
+              },
+              {
+                "nome": "Henrique Alves",
+                "email": "henrique@email.com",
+                "saldo": "R$ 22.300,00",
+                "perfil": "Moderado"
+              },
+              {
+                "nome": "Isabela Martins",
+                "email": "isabela@email.com",
+                "saldo": "R$ 500,00",
+                "perfil": "Conservador"
+              },
+              {
+                "nome": "João Pereira",
+                "email": "joao@email.com",
+                "saldo": "R$ 15.000,00",
+                "perfil": "Arrojado"
+              }
+            ]
+          },
+          "webhookUrl": "https://proxynewtel.chronosipbx.com.br:5577/webhook-test/clientes",
+          "executionMode": "test"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "HTTP Request": [
+      {
+        "json": {
+          "data": "perfil,produto,minimo,rentabilidade\nConservador,Poupança,100,6.2%\nConservador,CDB Liquidez Diária,1000,12.5%\nConservador,Tesouro Selic,500,13.0%\nModerado,CDB Prefixado,1000,14.0%\nModerado,Fundo Multimercado,5000,16.0%\nModerado,Tesouro IPCA+,1000,IPCA+6.0%\nArrojado,Ações ETF,500,Variável\nArrojado,Fundo de Ações,10000,Variável\nArrojado,Criptomoedas,100,Variável\n"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "Code in JavaScript": [
+      {
+        "json": {
+          "perfil": "Conservador",
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Conservador",
+          "produto": "CDB Liquidez Diária",
+          "minimo": 1000,
+          "rentabilidade": "12.5%"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Conservador",
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Moderado",
+          "produto": "CDB Prefixado",
+          "minimo": 1000,
+          "rentabilidade": "14.0%"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Moderado",
+          "produto": "Fundo Multimercado",
+          "minimo": 5000,
+          "rentabilidade": "16.0%"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Moderado",
+          "produto": "Tesouro IPCA+",
+          "minimo": 1000,
+          "rentabilidade": "IPCA+6.0%"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Arrojado",
+          "produto": "Ações ETF",
+          "minimo": 500,
+          "rentabilidade": "Variável"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Arrojado",
+          "produto": "Fundo de Ações",
+          "minimo": 10000,
+          "rentabilidade": "Variável"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "perfil": "Arrojado",
+          "produto": "Criptomoedas",
+          "minimo": 100,
+          "rentabilidade": "Variável"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "Merge": [
+      {
+        "json": {
+          "nome": "Ana Silva",
+          "email": "ana@email.com",
+          "saldo": "R$ 12.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 12500,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 0
+          },
+          {
+            "item": 0,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Ana Silva",
+          "email": "ana@email.com",
+          "saldo": "R$ 12.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 12500,
+          "produto": "CDB Liquidez Diária",
+          "minimo": 1000,
+          "rentabilidade": "12.5%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 0
+          },
+          {
+            "item": 1,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Ana Silva",
+          "email": "ana@email.com",
+          "saldo": "R$ 12.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 12500,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 0
+          },
+          {
+            "item": 2,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Bruno Lima",
+          "email": "bruno@email.com",
+          "saldo": "R$ 3.200,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 3200,
+          "produto": "CDB Prefixado",
+          "minimo": 1000,
+          "rentabilidade": "14.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 1
+          },
+          {
+            "item": 3,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Bruno Lima",
+          "email": "bruno@email.com",
+          "saldo": "R$ 3.200,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 3200,
+          "produto": "Fundo Multimercado",
+          "minimo": 5000,
+          "rentabilidade": "16.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 1
+          },
+          {
+            "item": 4,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Bruno Lima",
+          "email": "bruno@email.com",
+          "saldo": "R$ 3.200,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 3200,
+          "produto": "Tesouro IPCA+",
+          "minimo": 1000,
+          "rentabilidade": "IPCA+6.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 1
+          },
+          {
+            "item": 5,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Carla Souza",
+          "email": "carla@email.com",
+          "saldo": "R$ 28.900,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 28900,
+          "produto": "Ações ETF",
+          "minimo": 500,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 2
+          },
+          {
+            "item": 6,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Carla Souza",
+          "email": "carla@email.com",
+          "saldo": "R$ 28.900,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 28900,
+          "produto": "Fundo de Ações",
+          "minimo": 10000,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 2
+          },
+          {
+            "item": 7,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Carla Souza",
+          "email": "carla@email.com",
+          "saldo": "R$ 28.900,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 28900,
+          "produto": "Criptomoedas",
+          "minimo": 100,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 2
+          },
+          {
+            "item": 8,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Daniel Oliveira",
+          "email": "daniel@email.com",
+          "saldo": "R$ 850,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 850,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 3
+          },
+          {
+            "item": 0,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Daniel Oliveira",
+          "email": "daniel@email.com",
+          "saldo": "R$ 850,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 850,
+          "produto": "CDB Liquidez Diária",
+          "minimo": 1000,
+          "rentabilidade": "12.5%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 3
+          },
+          {
+            "item": 1,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Daniel Oliveira",
+          "email": "daniel@email.com",
+          "saldo": "R$ 850,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 850,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 3
+          },
+          {
+            "item": 2,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Elena Rodrigues",
+          "email": "elena@email.com",
+          "saldo": "R$ 45.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 45000,
+          "produto": "Ações ETF",
+          "minimo": 500,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 4
+          },
+          {
+            "item": 6,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Elena Rodrigues",
+          "email": "elena@email.com",
+          "saldo": "R$ 45.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 45000,
+          "produto": "Fundo de Ações",
+          "minimo": 10000,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 4
+          },
+          {
+            "item": 7,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Elena Rodrigues",
+          "email": "elena@email.com",
+          "saldo": "R$ 45.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 45000,
+          "produto": "Criptomoedas",
+          "minimo": 100,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 4
+          },
+          {
+            "item": 8,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Felipe Santos",
+          "email": "felipe@email.com",
+          "saldo": "R$ 7.800,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 7800,
+          "produto": "CDB Prefixado",
+          "minimo": 1000,
+          "rentabilidade": "14.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 5
+          },
+          {
+            "item": 3,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Felipe Santos",
+          "email": "felipe@email.com",
+          "saldo": "R$ 7.800,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 7800,
+          "produto": "Fundo Multimercado",
+          "minimo": 5000,
+          "rentabilidade": "16.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 5
+          },
+          {
+            "item": 4,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Felipe Santos",
+          "email": "felipe@email.com",
+          "saldo": "R$ 7.800,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 7800,
+          "produto": "Tesouro IPCA+",
+          "minimo": 1000,
+          "rentabilidade": "IPCA+6.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 5
+          },
+          {
+            "item": 5,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Gabriela Costa",
+          "email": "gabriela@email.com",
+          "saldo": "R$ 1.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 1500,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 6
+          },
+          {
+            "item": 0,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Gabriela Costa",
+          "email": "gabriela@email.com",
+          "saldo": "R$ 1.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 1500,
+          "produto": "CDB Liquidez Diária",
+          "minimo": 1000,
+          "rentabilidade": "12.5%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 6
+          },
+          {
+            "item": 1,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Gabriela Costa",
+          "email": "gabriela@email.com",
+          "saldo": "R$ 1.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 1500,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 6
+          },
+          {
+            "item": 2,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Henrique Alves",
+          "email": "henrique@email.com",
+          "saldo": "R$ 22.300,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 22300,
+          "produto": "CDB Prefixado",
+          "minimo": 1000,
+          "rentabilidade": "14.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 7
+          },
+          {
+            "item": 3,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Henrique Alves",
+          "email": "henrique@email.com",
+          "saldo": "R$ 22.300,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 22300,
+          "produto": "Fundo Multimercado",
+          "minimo": 5000,
+          "rentabilidade": "16.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 7
+          },
+          {
+            "item": 4,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Henrique Alves",
+          "email": "henrique@email.com",
+          "saldo": "R$ 22.300,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 22300,
+          "produto": "Tesouro IPCA+",
+          "minimo": 1000,
+          "rentabilidade": "IPCA+6.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 7
+          },
+          {
+            "item": 5,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Isabela Martins",
+          "email": "isabela@email.com",
+          "saldo": "R$ 500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 500,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 8
+          },
+          {
+            "item": 0,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Isabela Martins",
+          "email": "isabela@email.com",
+          "saldo": "R$ 500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 500,
+          "produto": "CDB Liquidez Diária",
+          "minimo": 1000,
+          "rentabilidade": "12.5%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 8
+          },
+          {
+            "item": 1,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "Isabela Martins",
+          "email": "isabela@email.com",
+          "saldo": "R$ 500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 500,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 8
+          },
+          {
+            "item": 2,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "João Pereira",
+          "email": "joao@email.com",
+          "saldo": "R$ 15.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 15000,
+          "produto": "Ações ETF",
+          "minimo": 500,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 9
+          },
+          {
+            "item": 6,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "João Pereira",
+          "email": "joao@email.com",
+          "saldo": "R$ 15.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 15000,
+          "produto": "Fundo de Ações",
+          "minimo": 10000,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 9
+          },
+          {
+            "item": 7,
+            "input": 1
+          }
+        ]
+      },
+      {
+        "json": {
+          "nome": "João Pereira",
+          "email": "joao@email.com",
+          "saldo": "R$ 15.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 15000,
+          "produto": "Criptomoedas",
+          "minimo": 100,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": [
+          {
+            "item": 9
+          },
+          {
+            "item": 8,
+            "input": 1
+          }
+        ]
+      }
+    ],
+    "Filter": [
+      {
+        "json": {
+          "nome": "Ana Silva",
+          "email": "ana@email.com",
+          "saldo": "R$ 12.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 12500,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "nome": "Ana Silva",
+          "email": "ana@email.com",
+          "saldo": "R$ 12.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 12500,
+          "produto": "CDB Liquidez Diária",
+          "minimo": 1000,
+          "rentabilidade": "12.5%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 1
+        }
+      },
+      {
+        "json": {
+          "nome": "Ana Silva",
+          "email": "ana@email.com",
+          "saldo": "R$ 12.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 12500,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 2
+        }
+      },
+      {
+        "json": {
+          "nome": "Bruno Lima",
+          "email": "bruno@email.com",
+          "saldo": "R$ 3.200,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 3200,
+          "produto": "CDB Prefixado",
+          "minimo": 1000,
+          "rentabilidade": "14.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 3
+        }
+      },
+      {
+        "json": {
+          "nome": "Bruno Lima",
+          "email": "bruno@email.com",
+          "saldo": "R$ 3.200,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 3200,
+          "produto": "Tesouro IPCA+",
+          "minimo": 1000,
+          "rentabilidade": "IPCA+6.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 5
+        }
+      },
+      {
+        "json": {
+          "nome": "Carla Souza",
+          "email": "carla@email.com",
+          "saldo": "R$ 28.900,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 28900,
+          "produto": "Ações ETF",
+          "minimo": 500,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 6
+        }
+      },
+      {
+        "json": {
+          "nome": "Carla Souza",
+          "email": "carla@email.com",
+          "saldo": "R$ 28.900,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 28900,
+          "produto": "Fundo de Ações",
+          "minimo": 10000,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 7
+        }
+      },
+      {
+        "json": {
+          "nome": "Carla Souza",
+          "email": "carla@email.com",
+          "saldo": "R$ 28.900,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 28900,
+          "produto": "Criptomoedas",
+          "minimo": 100,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 8
+        }
+      },
+      {
+        "json": {
+          "nome": "Daniel Oliveira",
+          "email": "daniel@email.com",
+          "saldo": "R$ 850,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 850,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 9
+        }
+      },
+      {
+        "json": {
+          "nome": "Daniel Oliveira",
+          "email": "daniel@email.com",
+          "saldo": "R$ 850,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 850,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 11
+        }
+      },
+      {
+        "json": {
+          "nome": "Elena Rodrigues",
+          "email": "elena@email.com",
+          "saldo": "R$ 45.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 45000,
+          "produto": "Ações ETF",
+          "minimo": 500,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 12
+        }
+      },
+      {
+        "json": {
+          "nome": "Elena Rodrigues",
+          "email": "elena@email.com",
+          "saldo": "R$ 45.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 45000,
+          "produto": "Fundo de Ações",
+          "minimo": 10000,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 13
+        }
+      },
+      {
+        "json": {
+          "nome": "Elena Rodrigues",
+          "email": "elena@email.com",
+          "saldo": "R$ 45.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 45000,
+          "produto": "Criptomoedas",
+          "minimo": 100,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 14
+        }
+      },
+      {
+        "json": {
+          "nome": "Felipe Santos",
+          "email": "felipe@email.com",
+          "saldo": "R$ 7.800,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 7800,
+          "produto": "CDB Prefixado",
+          "minimo": 1000,
+          "rentabilidade": "14.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 15
+        }
+      },
+      {
+        "json": {
+          "nome": "Felipe Santos",
+          "email": "felipe@email.com",
+          "saldo": "R$ 7.800,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 7800,
+          "produto": "Fundo Multimercado",
+          "minimo": 5000,
+          "rentabilidade": "16.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 16
+        }
+      },
+      {
+        "json": {
+          "nome": "Felipe Santos",
+          "email": "felipe@email.com",
+          "saldo": "R$ 7.800,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 7800,
+          "produto": "Tesouro IPCA+",
+          "minimo": 1000,
+          "rentabilidade": "IPCA+6.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 17
+        }
+      },
+      {
+        "json": {
+          "nome": "Gabriela Costa",
+          "email": "gabriela@email.com",
+          "saldo": "R$ 1.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 1500,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 18
+        }
+      },
+      {
+        "json": {
+          "nome": "Gabriela Costa",
+          "email": "gabriela@email.com",
+          "saldo": "R$ 1.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 1500,
+          "produto": "CDB Liquidez Diária",
+          "minimo": 1000,
+          "rentabilidade": "12.5%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 19
+        }
+      },
+      {
+        "json": {
+          "nome": "Gabriela Costa",
+          "email": "gabriela@email.com",
+          "saldo": "R$ 1.500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 1500,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 20
+        }
+      },
+      {
+        "json": {
+          "nome": "Henrique Alves",
+          "email": "henrique@email.com",
+          "saldo": "R$ 22.300,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 22300,
+          "produto": "CDB Prefixado",
+          "minimo": 1000,
+          "rentabilidade": "14.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 21
+        }
+      },
+      {
+        "json": {
+          "nome": "Henrique Alves",
+          "email": "henrique@email.com",
+          "saldo": "R$ 22.300,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 22300,
+          "produto": "Fundo Multimercado",
+          "minimo": 5000,
+          "rentabilidade": "16.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 22
+        }
+      },
+      {
+        "json": {
+          "nome": "Henrique Alves",
+          "email": "henrique@email.com",
+          "saldo": "R$ 22.300,00",
+          "perfil": "Moderado",
+          "saldo_numerico": 22300,
+          "produto": "Tesouro IPCA+",
+          "minimo": 1000,
+          "rentabilidade": "IPCA+6.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 23
+        }
+      },
+      {
+        "json": {
+          "nome": "Isabela Martins",
+          "email": "isabela@email.com",
+          "saldo": "R$ 500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 500,
+          "produto": "Poupança",
+          "minimo": 100,
+          "rentabilidade": "6.2%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 24
+        }
+      },
+      {
+        "json": {
+          "nome": "Isabela Martins",
+          "email": "isabela@email.com",
+          "saldo": "R$ 500,00",
+          "perfil": "Conservador",
+          "saldo_numerico": 500,
+          "produto": "Tesouro Selic",
+          "minimo": 500,
+          "rentabilidade": "13.0%"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 26
+        }
+      },
+      {
+        "json": {
+          "nome": "João Pereira",
+          "email": "joao@email.com",
+          "saldo": "R$ 15.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 15000,
+          "produto": "Ações ETF",
+          "minimo": 500,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 27
+        }
+      },
+      {
+        "json": {
+          "nome": "João Pereira",
+          "email": "joao@email.com",
+          "saldo": "R$ 15.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 15000,
+          "produto": "Fundo de Ações",
+          "minimo": 10000,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 28
+        }
+      },
+      {
+        "json": {
+          "nome": "João Pereira",
+          "email": "joao@email.com",
+          "saldo": "R$ 15.000,00",
+          "perfil": "Arrojado",
+          "saldo_numerico": 15000,
+          "produto": "Criptomoedas",
+          "minimo": 100,
+          "rentabilidade": "Variável"
+        },
+        "binary": {},
+        "pairedItem": {
+          "item": 29
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Append or update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "6bc1023e-53e3-411a-b4c4-f7eef875c396",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "670b760a27d925a5eb1916b1419aaab21280777e6635b060cc2762fe120abac2"
+  },
+  "nodeGroups": [],
+  "id": "P5XKDFutxiNNGUbT",
+  "tags": []
+}
